@@ -11,7 +11,7 @@ def run(config: Config) -> str:
     Orchestrate:
       1) Ensure Matomo is installed (NO-OP if installed)
       2) Ensure Matomo is reachable/ready
-      3) Create an app-specific token using an authenticated session
+      3) Create an app-specific token with the login and password of the administrator
     """
     installer = WebInstaller()
     installer.ensure_installed(config)
