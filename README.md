@@ -182,7 +182,7 @@ services:
     profiles: ["bootstrap"]
 
     # Option A: use the published image (recommended)
-    image: ghcr.io/kevinveenbirkenbach/matomo-bootstrap:1.0.1
+    image: ghcr.io/kevinveenbirkenbach/matomo-bootstrap:stable
 
     # Option B: build locally from the repository checkout
     # build:

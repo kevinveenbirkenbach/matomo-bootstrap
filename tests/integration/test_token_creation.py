@@ -7,7 +7,7 @@ import threading
 import unittest
 import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qsl
 
 from matomo_bootstrap.errors import TokenCreationError
 from matomo_bootstrap.http import HttpClient
@@ -15,6 +15,14 @@ from matomo_bootstrap.matomo_api import MatomoApi
 
 PASSWORD = "correct horse battery"
 TOKEN = "a" * 32
+TOKEN_CALL = {
+    "module": "API",
+    "method": "UsersManager.createAppSpecificTokenAuth",
+    "userLogin": "administrator",
+    "passwordConfirmation": PASSWORD,
+    "description": "test",
+    "format": "json",
+}
 
 
 class _Matomo(BaseHTTPRequestHandler):
@@ -23,10 +31,10 @@ class _Matomo(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        form = parse_qs(body)
+        form = parse_qsl(body, keep_blank_values=True)
         if self.server.echo_status:
             self._answer({"request": form}, self.server.echo_status)
-        elif form["passwordConfirmation"] == [PASSWORD]:
+        elif sorted(form) == sorted(TOKEN_CALL.items()):
             self._answer({"value": TOKEN}, 200, self.server.notice)
         else:
             self._answer({"result": "error"}, 200)
