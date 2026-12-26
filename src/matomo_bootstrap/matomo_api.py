@@ -74,7 +74,7 @@ class MatomoApi:
 
         if status != 200:
             raise TokenCreationError(
-                f"HTTP {status} during token creation: {body[:400]}"
+                f"HTTP {status} during token creation ({len(body)} characters)"
             )
 
         data = _try_json(body)
