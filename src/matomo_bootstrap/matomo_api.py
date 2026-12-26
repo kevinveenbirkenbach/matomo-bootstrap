@@ -80,6 +80,9 @@ class MatomoApi:
         data = _try_json(body)
         token = data.get("value") if isinstance(data, dict) else None
         if not token:
-            raise TokenCreationError(f"Unexpected response from token creation: {data}")
+            raise TokenCreationError(
+                "Matomo answered the token call without a token;"
+                " check the login and the password of the administrator"
+            )
 
         return str(token)

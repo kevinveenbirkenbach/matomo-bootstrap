@@ -24,8 +24,8 @@ class _Matomo(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         form = parse_qs(body)
-        if self.server.broken:
-            self._answer({"request": form}, 500)
+        if self.server.echo_status:
+            self._answer({"request": form}, self.server.echo_status)
         elif form["passwordConfirmation"] == [PASSWORD]:
             self._answer({"value": TOKEN}, 200, self.server.notice)
         else:
@@ -52,7 +52,7 @@ class TestTokenCreation(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Matomo)
         self.server.addresses = []
         self.server.notice = ""
-        self.server.broken = False
+        self.server.echo_status = 0
         thread = threading.Thread(target=self.server.serve_forever)
         thread.start()
         self.addCleanup(thread.join)
@@ -91,11 +91,12 @@ class TestTokenCreation(unittest.TestCase):
         self.assertNotIn(TOKEN, str(caught.exception))
 
     def test_a_failed_request_does_not_repeat_what_the_server_echoes(self) -> None:
-        self.server.broken = True
-        with self.assertRaises(TokenCreationError) as caught:
-            self._create(PASSWORD)
-        self.assertIn("HTTP 500", str(caught.exception))
-        self.assertNotIn(PASSWORD, str(caught.exception))
+        for status in (200, 500):
+            with self.subTest(status=status):
+                self.server.echo_status = status
+                with self.assertRaises(TokenCreationError) as caught:
+                    self._create(PASSWORD)
+                self.assertNotIn(PASSWORD, str(caught.exception))
 
     def test_a_wrong_password_yields_no_token(self) -> None:
         with self.assertRaises(TokenCreationError):
