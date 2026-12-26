@@ -2,8 +2,10 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -41,6 +43,10 @@ class _Matomo(BaseHTTPRequestHandler):
 
 class TestTokenCreation(unittest.TestCase):
     def setUp(self) -> None:
+        environment = unittest.mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("MATOMO_BOOTSTRAP_TOKEN_AUTH", None)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Matomo)
         self.server.addresses = []
         self.server.notice = ""
