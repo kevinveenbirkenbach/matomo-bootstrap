@@ -455,6 +455,21 @@ def _wait_for_superuser_login_field(
     return _superuser_form_ready(page, timeout_s=0.2)
 
 
+def _fill_input(loc, value: str, field: str) -> None:
+    """Fill a field without letting the value reach an error text."""
+    try:
+        loc.click(timeout=2_000)
+    except Exception:
+        pass
+    failure = ""
+    try:
+        loc.fill(value)
+    except Exception as exc:
+        failure = type(exc).__name__
+    if failure:
+        raise RuntimeError(f"Could not fill installer field '{field}' ({failure}).")
+
+
 def _fill_required_input(page, selectors, value: str, *, label: str) -> None:
     loc, _ = _first_present_css_locator(page, selectors, timeout_s=1.0)
     if loc is None:
@@ -462,22 +477,14 @@ def _fill_required_input(page, selectors, value: str, *, label: str) -> None:
             f"Could not locate required installer field '{label}' "
             f"(url={page.url}, step={_get_step_hint(page.url)})."
         )
-    try:
-        loc.click(timeout=2_000)
-    except Exception:
-        pass
-    loc.fill(value)
+    _fill_input(loc, value, label)
 
 
 def _fill_optional_input(page, selectors, value: str) -> bool:
-    loc, _ = _first_present_css_locator(page, selectors, timeout_s=0.5)
+    loc, css = _first_present_css_locator(page, selectors, timeout_s=0.5)
     if loc is None:
         return False
-    try:
-        loc.click(timeout=2_000)
-    except Exception:
-        pass
-    loc.fill(value)
+    _fill_input(loc, value, css)
     return True
 
 

@@ -11,7 +11,7 @@ Headless bootstrap tooling for **Matomo**. Automates **first-time installation**
   - Drives the official Matomo web installer using **Playwright**
   - Automatically skips the installer if Matomo is already installed
 - 🔐 **API token provisioning**
-  - Creates an **app-specific token** via an authenticated Matomo session
+  - Creates an **app-specific token** with the login and password of the administrator
   - Compatible with **Matomo 5.3.x** Docker images
 - 🧪 **E2E-tested**
   - Docker-based end-to-end tests included
@@ -277,13 +277,10 @@ matomo-bootstrap
    * uses a recorded Playwright flow to complete the Matomo web installer
    * waits until installer controls are interactive before clicking next steps
    * writes screenshot/HTML debug artifacts on installer failure
-3. **Authentication**
+3. **Token creation**
 
-   * logs in using Matomo’s `Login.logme` controller (cookie session)
-4. **Token creation**
-
-   * calls `UsersManager.createAppSpecificTokenAuth`
-5. **Output**
+   * calls `UsersManager.createAppSpecificTokenAuth` with the admin password in the request body, never in the address
+4. **Output**
 
    * prints the token to stdout (token-only contract)
 
