@@ -1,3 +1,8 @@
+## [1.1.14] - 2026-12-26
+
+* The API token is created with one request: the admin password no longer stands in a web address, and debug and error output no longer show the password or the token.
+
+
 ## [1.1.13] - 2026-02-15
 
 * This release fixes the intermittent setupSuperUser bootstrap timeout by making superuser-form detection and submission more robust across timing and DOM variations, with added integration coverage and full passing E2E/integration tests.
