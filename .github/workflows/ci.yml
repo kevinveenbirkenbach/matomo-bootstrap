@@ -5,10 +5,11 @@ on:
   push:
     branches:
       - "**"
+    tags:
+      - "v*.*.*"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   tests:
@@ -18,8 +19,7 @@ jobs:
       matomo-token-description: "ci-token"
 
   detect-release:
-    # Only consider releases on main branch pushes (not PRs, not other branches)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       is_semver_tag: ${{ steps.detect.outputs.is_semver_tag }}
@@ -36,20 +36,16 @@ jobs:
           set -euo pipefail
           git fetch --tags --force
 
-          # Tags that point to the current commit
-          TAGS="$(git tag --points-at "$GITHUB_SHA" || true)"
+          NEWEST="$(git tag -l | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
 
-          # Pick the first strict SemVer tag: vX.Y.Z
-          VERSION_TAG="$(echo "$TAGS" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
-
-          if [ -n "$VERSION_TAG" ]; then
+          if [ "$GITHUB_REF_NAME" = "$NEWEST" ] && git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "is_semver_tag=true" >> "$GITHUB_OUTPUT"
-            echo "version_tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
-            echo "Release tag detected on this commit: $VERSION_TAG"
+            echo "version_tag=$NEWEST" >> "$GITHUB_OUTPUT"
+            echo "Release tag: $NEWEST"
           else
             echo "is_semver_tag=false" >> "$GITHUB_OUTPUT"
             echo "version_tag=" >> "$GITHUB_OUTPUT"
-            echo "No SemVer tag on this commit."
+            echo "No release: $GITHUB_REF_NAME is not the newest version tag on main."
           fi
 
   publish-image:

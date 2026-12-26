@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import os
 import sys
 import time
@@ -9,6 +10,11 @@ import urllib.request
 
 from .base import Installer
 from ..config import Config
+from ..errors import MatomoNotReadyError
+
+HTTP_TIMEOUT_S = 30
+INSTALLED_CHECK_ATTEMPTS = 3
+INSTALLED_CHECK_PAUSE_S = 5
 
 
 # Optional knobs (mostly for debugging / CI stability)
@@ -604,17 +610,33 @@ def _wait_for_installer_interactive(page, *, timeout_s: int) -> None:
     )
 
 
+def _click(loc) -> None:
+    loc.click(timeout=2_000, trial=True)
+    loc.click(timeout=PLAYWRIGHT_NAV_TIMEOUT_MS)
+
+
+def _click_failure(page, loc) -> str:
+    before_url = page.url
+    try:
+        _click(loc)
+    except Exception as exc:
+        if page.url == before_url:
+            return type(exc).__name__
+    return ""
+
+
 def _click_next_with_wait(page, *, timeout_s: int) -> str:
     before_url = page.url
     before_step = _get_step_hint(before_url)
     last_warning_log_at = 0.0
+    problem = "Could not find a Next/Continue control in the installer UI"
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         loc, label = _first_next_locator(page)
         if loc is not None:
-            try:
-                loc.click(timeout=2_000)
-            except Exception:
+            failure = _click_failure(page, loc)
+            if failure:
+                problem = f"No next page after {label} ({failure})"
                 page.wait_for_timeout(250)
                 continue
             _wait_dom_settled(page)
@@ -672,8 +694,7 @@ def _click_next_with_wait(page, *, timeout_s: int) -> str:
         page.wait_for_timeout(300)
 
     raise RuntimeError(
-        "Could not find a Next/Continue control in the installer UI "
-        f"within {timeout_s}s (url={page.url}, step={_get_step_hint(page.url)})."
+        f"{problem} within {timeout_s}s (url={page.url}, step={_get_step_hint(page.url)})."
     )
 
 
@@ -761,7 +782,7 @@ def _resolve_tables_creation_conflict(page, *, timeout_s: int) -> bool:
 
         page.on("dialog", _accept_dialog)
         try:
-            loc.click(timeout=2_000, force=True)
+            loc.click(timeout=PLAYWRIGHT_NAV_TIMEOUT_MS, force=True)
             _wait_dom_settled(page)
         except Exception as exc:
             _log(f"[install] Cleanup click via {label} failed: {exc}")
@@ -810,7 +831,7 @@ def _resolve_tables_creation_conflict(page, *, timeout_s: int) -> bool:
     )
 
 
-def wait_http(url: str, timeout: int = 180) -> None:
+def wait_http(url: str, *, timeout: int, request_timeout: float) -> None:
     """
     Consider Matomo 'reachable' as soon as the HTTP server answers - even with 500.
     urllib raises HTTPError for 4xx/5xx, so we must treat that as reachability too.
@@ -818,9 +839,13 @@ def wait_http(url: str, timeout: int = 180) -> None:
     _log(f"[install] Waiting for Matomo HTTP at {url} ...")
     last_err: Exception | None = None
 
-    for i in range(timeout):
+    started = time.monotonic()
+    last_log_at = started - 5
+    while (remaining := started + timeout - time.monotonic()) > 0:
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with urllib.request.urlopen(
+                url, timeout=min(request_timeout, remaining)
+            ) as resp:
                 _ = resp.read(128)
             _log("[install] Matomo HTTP reachable (2xx/3xx).")
             return
@@ -829,9 +854,12 @@ def wait_http(url: str, timeout: int = 180) -> None:
             return
         except Exception as exc:
             last_err = exc
-            if i % 5 == 0:
+            now = time.monotonic()
+            if now - last_log_at >= 5:
+                last_log_at = now
                 _log(
-                    f"[install] still waiting ({i}/{timeout}) … ({type(exc).__name__})"
+                    f"[install] still waiting ({now - started:.0f}/{timeout}s) … "
+                    f"({type(exc).__name__})"
                 )
             time.sleep(1)
 
@@ -840,32 +868,42 @@ def wait_http(url: str, timeout: int = 180) -> None:
     )
 
 
-def is_installed(url: str) -> bool:
+def _read_page(url: str, *, request_timeout: float) -> str:
+    try:
+        with urllib.request.urlopen(url, timeout=request_timeout) as resp:
+            return resp.read().decode(errors="ignore")
+    except urllib.error.HTTPError as exc:
+        return exc.read().decode(errors="ignore")
+
+
+def is_installed(url: str, *, request_timeout: float) -> bool:
     """
     Heuristic:
     - installed instances typically render login module links
     - installer renders 'installation' wizard content
     """
-    try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            html = resp.read().decode(errors="ignore").lower()
+    for attempt in range(1, INSTALLED_CHECK_ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(INSTALLED_CHECK_PAUSE_S)
+        try:
+            html = _read_page(url, request_timeout=request_timeout).lower()
+        except (OSError, http.client.HTTPException) as exc:
+            last_err = exc
+            _log(
+                f"[install] no answer to the installed check "
+                f"({attempt}/{INSTALLED_CHECK_ATTEMPTS}, {type(exc).__name__})"
+            )
+            continue
         return (
             ("module=login" in html)
             or ("matomo › login" in html)
             or ("matomo/login" in html)
         )
-    except urllib.error.HTTPError as exc:
-        try:
-            html = exc.read().decode(errors="ignore").lower()
-            return (
-                ("module=login" in html)
-                or ("matomo › login" in html)
-                or ("matomo/login" in html)
-            )
-        except Exception:
-            return False
-    except Exception:
-        return False
+
+    raise MatomoNotReadyError(
+        f"Matomo gave no answer to {INSTALLED_CHECK_ATTEMPTS} requests, so it is "
+        f"unknown whether it is installed: {url} ({last_err})"
+    )
 
 
 class WebInstaller(Installer):
@@ -875,10 +913,15 @@ class WebInstaller(Installer):
         Uses Playwright to drive the web installer (recorded flow).
         """
         base_url = config.base_url
+        request_timeout = max(HTTP_TIMEOUT_S, config.timeout)
 
-        wait_http(base_url)
+        wait_http(
+            base_url,
+            timeout=INSTALLER_READY_TIMEOUT_S,
+            request_timeout=request_timeout,
+        )
 
-        if is_installed(base_url):
+        if is_installed(base_url, request_timeout=request_timeout):
             _log("[install] Matomo already looks installed. Skipping installer.")
             return
 
@@ -972,7 +1015,7 @@ class WebInstaller(Installer):
                         page, SUPERUSER_SUBMIT_SELECTORS, timeout_s=0.5
                     )
                     if submit_loc is not None:
-                        submit_loc.click(timeout=2_000)
+                        _click(submit_loc)
                         _wait_dom_settled(page)
                         _log(
                             "[install] Submitted superuser form via "
@@ -1119,7 +1162,7 @@ class WebInstaller(Installer):
                     _page_warnings(page)
 
                 page.wait_for_timeout(1_000)
-                if not is_installed(base_url):
+                if not is_installed(base_url, request_timeout=request_timeout):
                     _page_warnings(page)
                     raise RuntimeError(
                         "[install] Installer did not reach installed state."

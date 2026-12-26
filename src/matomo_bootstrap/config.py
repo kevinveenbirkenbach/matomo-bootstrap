@@ -63,6 +63,11 @@ def config_from_env_and_args(args) -> Config:
     if missing:
         raise ValueError("missing required values: " + ", ".join(missing))
 
+    if "@" in str(base_url):
+        raise ValueError(
+            "--base-url (or MATOMO_URL) must not hold a user name or password"
+        )
+
     return Config(
         base_url=str(base_url),
         admin_user=str(admin_user),

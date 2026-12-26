@@ -1,3 +1,9 @@
+## [1.1.15] - 2026-12-26
+
+* The web installer waits for a slow Matomo instead of giving up after two seconds, and names why a page did not advance. A base URL that holds a user name or password is refused.
+* A release publishes its container image even when the version tag arrives after the merge, and the *stable* image follows each release.
+
+
 ## [1.1.14] - 2026-12-26
 
 * The API token is created with one request: the admin password no longer stands in a web address, and debug and error output no longer show the password or the token.
