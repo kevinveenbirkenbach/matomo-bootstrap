@@ -24,7 +24,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "${MATOMO_PORT:-8080}:80"
+      - "127.0.0.1:${MATOMO_PORT:-8080}:80"
     environment:
       MATOMO_DATABASE_HOST: db
       MATOMO_DATABASE_ADAPTER: mysql
