@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import subprocess
@@ -269,6 +270,28 @@ class TestRootDockerComposeDefinition(unittest.TestCase):
         matomo_block = _extract_service_block(cfg.stdout, "matomo")
         self.assertIn("healthcheck:", matomo_block)
         self.assertIn("curl -fsS http://127.0.0.1/ >/dev/null || exit 1", matomo_block)
+
+    def _assert_matomo_published_on_loopback(self, compose_file: str) -> None:
+        cfg = _run(
+            _compose_cmd("config", "--format", "json", compose_files=[compose_file]),
+            check=True,
+            extra_env={"MATOMO_PORT": MATOMO_PORT},
+        )
+        published = json.loads(cfg.stdout)["services"]["matomo"]["ports"]
+        self.assertTrue(published, f"{compose_file}: matomo publishes no port")
+        for mapping in published:
+            self.assertTrue(
+                ipaddress.ip_address(mapping.get("host_ip") or "0.0.0.0").is_loopback,
+                f"{compose_file}: the Matomo installer must not be reachable from "
+                "other machines. Whoever submits its superuser form before bootstrap "
+                f"does becomes superuser (mapping={mapping}).",
+            )
+
+    def test_matomo_installer_is_published_on_loopback_only(self) -> None:
+        self._assert_matomo_published_on_loopback(COMPOSE_FILE)
+
+    def test_e2e_matomo_installer_is_published_on_loopback_only(self) -> None:
+        self._assert_matomo_published_on_loopback("tests/e2e/docker-compose.yml")
 
     def test_slow_override_sets_tight_resources_and_longer_timeouts(self) -> None:
         cfg = _run(

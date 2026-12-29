@@ -286,6 +286,24 @@ matomo-bootstrap
 
 ---
 
+## Keep the installer off the network until it is done
+
+A fresh Matomo serves its web installer with no superuser yet, and Matomo makes
+the first visitor who submits the superuser form the superuser. Until this tool
+has finished, anyone who can reach the Matomo HTTP port can therefore claim the
+superuser account, pick their own password, and keep access afterwards.
+
+So the Matomo port must not be reachable from other machines until the
+bootstrap run has created the superuser. The shipped `docker-compose.yml`
+publishes Matomo on `127.0.0.1` only for this reason, which keeps it off the
+network while still letting a local operator browse it; the bootstrap container
+reaches Matomo over the Compose network, not that published port. (A loopback
+port is still reachable by other local users of the same host during that
+window.) When Matomo sits behind a reverse proxy, do not expose its virtual
+host publicly until bootstrap has finished.
+
+---
+
 ## End-to-end tests
 
 Run the full E2E cycle locally:
