@@ -18,12 +18,12 @@ def run(config: Config) -> str:
 
     client = HttpClient(
         base_url=config.base_url,
-        timeout=config.timeout,
+        timeout=config.request_timeout,
         debug=config.debug,
     )
     api = MatomoApi(client=client, debug=config.debug)
 
-    api.assert_ready(timeout=config.timeout)
+    api.assert_ready(timeout=config.request_timeout)
 
     token = api.create_app_specific_token(
         admin_user=config.admin_user,

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import re
+
+HTTP_TIMEOUT_S = 30
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,21 @@ class Config:
     matomo_container_name: str | None = (
         None  # optional, for future console installer usage
     )
+
+    @property
+    def request_timeout(self) -> int:
+        return max(HTTP_TIMEOUT_S, self.timeout)
+
+
+def _may_hold_credentials(url: str) -> bool:
+    scheme, separator, rest = url.partition("://")
+    if not separator or not re.fullmatch(r"[a-z][a-z0-9+.-]*", scheme, re.IGNORECASE):
+        return "@" in url
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "@" in authority:
+        return True
+    host_and_port = re.fullmatch(r"(\[[^\]]*\]|[^:\[\]]*)(:\d+)?", authority)
+    return not host_and_port
 
 
 def config_from_env_and_args(args) -> Config:
@@ -63,7 +81,7 @@ def config_from_env_and_args(args) -> Config:
     if missing:
         raise ValueError("missing required values: " + ", ".join(missing))
 
-    if "@" in str(base_url):
+    if _may_hold_credentials(str(base_url)):
         raise ValueError(
             "--base-url (or MATOMO_URL) must not hold a user name or password"
         )

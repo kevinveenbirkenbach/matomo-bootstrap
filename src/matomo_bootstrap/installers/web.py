@@ -6,13 +6,14 @@ import sys
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
+from typing import NamedTuple
 
 from .base import Installer
 from ..config import Config
+from ..deadline import urlopen
 from ..errors import MatomoNotReadyError
 
-HTTP_TIMEOUT_S = 30
+PROXY_ERROR_STATUSES = (502, 503, 504)
 INSTALLED_CHECK_ATTEMPTS = 3
 INSTALLED_CHECK_PAUSE_S = 5
 
@@ -30,7 +31,7 @@ PLAYWRIGHT_NAV_TIMEOUT_MS = int(
 INSTALLER_READY_TIMEOUT_S = int(
     os.environ.get("MATOMO_INSTALLER_READY_TIMEOUT_S", "180")
 )
-INSTALLER_STEP_TIMEOUT_S = int(os.environ.get("MATOMO_INSTALLER_STEP_TIMEOUT_S", "30"))
+INSTALLER_STEP_TIMEOUT_S = int(os.environ.get("MATOMO_INSTALLER_STEP_TIMEOUT_S", "60"))
 INSTALLER_STEP_DEADLINE_S = int(
     os.environ.get("MATOMO_INSTALLER_STEP_DEADLINE_S", "180")
 )
@@ -610,22 +611,40 @@ def _wait_for_installer_interactive(page, *, timeout_s: int) -> None:
     )
 
 
-def _click(loc) -> None:
-    loc.click(timeout=2_000, trial=True)
-    loc.click(timeout=PLAYWRIGHT_NAV_TIMEOUT_MS)
+def _click(loc, *, timeout_s: float) -> None:
+    deadline = time.time() + timeout_s
+
+    def _within(limit_ms: int) -> int:
+        return max(1, min(limit_ms, int((deadline - time.time()) * 1000)))
+
+    loc.click(timeout=_within(2_000), trial=True)
+    loc.click(timeout=_within(PLAYWRIGHT_NAV_TIMEOUT_MS))
 
 
-def _click_failure(page, loc) -> str:
+def _click_failure(page, loc, *, timeout_s: float) -> str:
     before_url = page.url
     try:
-        _click(loc)
+        _click(loc, timeout_s=timeout_s)
     except Exception as exc:
         if page.url == before_url:
             return type(exc).__name__
     return ""
 
 
-def _click_next_with_wait(page, *, timeout_s: int) -> str:
+class _Progress(NamedTuple):
+    step: str
+    outcome: str
+
+
+def _after_click(
+    label: str, before: tuple[str, str], after: tuple[str, str]
+) -> _Progress:
+    moved = after != before
+    effect = f"led to step {after[1]}" if moved else "did not move the page"
+    return _Progress(after[1], f"{label} at step {before[1]} {effect}")
+
+
+def _click_next_with_wait(page, *, timeout_s: float) -> _Progress:
     before_url = page.url
     before_step = _get_step_hint(before_url)
     last_warning_log_at = 0.0
@@ -634,7 +653,7 @@ def _click_next_with_wait(page, *, timeout_s: int) -> str:
     while time.time() < deadline:
         loc, label = _first_next_locator(page)
         if loc is not None:
-            failure = _click_failure(page, loc)
+            failure = _click_failure(page, loc, timeout_s=deadline - time.time())
             if failure:
                 problem = f"No next page after {label} ({failure})"
                 page.wait_for_timeout(250)
@@ -646,7 +665,9 @@ def _click_next_with_wait(page, *, timeout_s: int) -> str:
                 f"[install] Clicked {label}; step {before_step} -> {after_step} "
                 f"(url {before_url} -> {after_url})"
             )
-            return after_step
+            return _after_click(
+                label, (before_url, before_step), (after_url, after_step)
+            )
 
         _wait_dom_settled(page)
         current_url = page.url
@@ -657,7 +678,7 @@ def _click_next_with_wait(page, *, timeout_s: int) -> str:
                 f"step {before_step} -> {current_step} "
                 f"(url {before_url} -> {current_url})"
             )
-            return current_step
+            return _Progress(current_step, "page moved on without a click")
 
         # Some installer transitions render the next form asynchronously without
         # exposing another "Next" control yet. Treat this as progress.
@@ -666,25 +687,25 @@ def _click_next_with_wait(page, *, timeout_s: int) -> str:
                 "[install] Superuser form became available without explicit click; "
                 f"staying on step {current_step} (url {current_url})"
             )
-            return current_step
+            return _Progress(current_step, "form appeared without a click")
         if _has_superuser_form_container(page, timeout_s=0.2):
             _log(
                 "[install] Superuser form container became available without explicit click; "
                 f"staying on step {current_step} (url {current_url})"
             )
-            return current_step
+            return _Progress(current_step, "form appeared without a click")
         if _has_first_website_name_field(page, timeout_s=0.2):
             _log(
                 "[install] First website form became available without explicit click; "
                 f"staying on step {current_step} (url {current_url})"
             )
-            return current_step
+            return _Progress(current_step, "form appeared without a click")
         if _has_continue_to_matomo_action(page, timeout_s=0.2):
             _log(
                 "[install] Continue-to-Matomo action is available without explicit click; "
                 f"staying on step {current_step} (url {current_url})"
             )
-            return current_step
+            return _Progress(current_step, "form appeared without a click")
 
         now = time.time()
         if now - last_warning_log_at >= 5:
@@ -831,21 +852,24 @@ def _resolve_tables_creation_conflict(page, *, timeout_s: int) -> bool:
     )
 
 
+def _shown(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def wait_http(url: str, *, timeout: int, request_timeout: float) -> None:
     """
     Consider Matomo 'reachable' as soon as the HTTP server answers - even with 500.
     urllib raises HTTPError for 4xx/5xx, so we must treat that as reachability too.
     """
-    _log(f"[install] Waiting for Matomo HTTP at {url} ...")
+    _log(f"[install] Waiting for Matomo HTTP at {_shown(url)} ...")
     last_err: Exception | None = None
 
     started = time.monotonic()
     last_log_at = started - 5
     while (remaining := started + timeout - time.monotonic()) > 0:
         try:
-            with urllib.request.urlopen(
-                url, timeout=min(request_timeout, remaining)
-            ) as resp:
+            with urlopen(url, timeout=min(request_timeout, remaining)) as resp:
                 _ = resp.read(128)
             _log("[install] Matomo HTTP reachable (2xx/3xx).")
             return
@@ -864,15 +888,17 @@ def wait_http(url: str, *, timeout: int, request_timeout: float) -> None:
             time.sleep(1)
 
     raise RuntimeError(
-        f"Matomo did not become reachable after {timeout}s: {url} ({last_err})"
+        f"Matomo did not become reachable after {timeout}s: {_shown(url)} ({last_err})"
     )
 
 
 def _read_page(url: str, *, request_timeout: float) -> str:
     try:
-        with urllib.request.urlopen(url, timeout=request_timeout) as resp:
+        with urlopen(url, timeout=request_timeout) as resp:
             return resp.read().decode(errors="ignore")
     except urllib.error.HTTPError as exc:
+        if exc.code in PROXY_ERROR_STATUSES:
+            raise
         return exc.read().decode(errors="ignore")
 
 
@@ -889,11 +915,19 @@ def is_installed(url: str, *, request_timeout: float) -> bool:
             html = _read_page(url, request_timeout=request_timeout).lower()
         except (OSError, http.client.HTTPException) as exc:
             last_err = exc
+            kind = type(exc).__name__
+            if isinstance(exc, urllib.error.HTTPError):
+                kind = f"HTTP {exc.code}"
             _log(
                 f"[install] no answer to the installed check "
-                f"({attempt}/{INSTALLED_CHECK_ATTEMPTS}, {type(exc).__name__})"
+                f"({attempt}/{INSTALLED_CHECK_ATTEMPTS}, {kind})"
             )
             continue
+        if "trusted_hosts" in html:
+            raise MatomoNotReadyError(
+                f"Matomo does not trust the host of {_shown(url)}; add it to trusted_hosts "
+                "in config/config.ini.php of Matomo"
+            )
         return (
             ("module=login" in html)
             or ("matomo › login" in html)
@@ -902,7 +936,7 @@ def is_installed(url: str, *, request_timeout: float) -> bool:
 
     raise MatomoNotReadyError(
         f"Matomo gave no answer to {INSTALLED_CHECK_ATTEMPTS} requests, so it is "
-        f"unknown whether it is installed: {url} ({last_err})"
+        f"unknown whether it is installed: {_shown(url)} ({last_err})"
     )
 
 
@@ -913,7 +947,7 @@ class WebInstaller(Installer):
         Uses Playwright to drive the web installer (recorded flow).
         """
         base_url = config.base_url
-        request_timeout = max(HTTP_TIMEOUT_S, config.timeout)
+        request_timeout = config.request_timeout
 
         wait_http(
             base_url,
@@ -947,6 +981,7 @@ class WebInstaller(Installer):
                 _page_warnings(page)
 
                 progress_deadline = time.time() + INSTALLER_STEP_DEADLINE_S
+                last_click = "none"
 
                 while not _superuser_form_ready(page):
                     now = time.time()
@@ -954,7 +989,8 @@ class WebInstaller(Installer):
                         raise RuntimeError(
                             "Installer did not reach superuser form "
                             f"within {INSTALLER_STEP_DEADLINE_S}s "
-                            f"(url={page.url}, step={_get_step_hint(page.url)})."
+                            f"(url={page.url}, step={_get_step_hint(page.url)}, "
+                            f"last click: {last_click})."
                         )
 
                     current_step = _get_step_hint(page.url)
@@ -974,7 +1010,8 @@ class WebInstaller(Installer):
                         step_timeout = max(
                             step_timeout, INSTALLER_TABLES_CREATION_TIMEOUT_S
                         )
-                    _click_next_with_wait(page, timeout_s=step_timeout)
+                    progress = _click_next_with_wait(page, timeout_s=step_timeout)
+                    last_click = progress.outcome
                     _page_warnings(page)
 
                 submitted_superuser = _submit_superuser_form_via_dom(
@@ -1015,7 +1052,7 @@ class WebInstaller(Installer):
                         page, SUPERUSER_SUBMIT_SELECTORS, timeout_s=0.5
                     )
                     if submit_loc is not None:
-                        _click(submit_loc)
+                        _click(submit_loc, timeout_s=PLAYWRIGHT_NAV_TIMEOUT_MS / 1000)
                         _wait_dom_settled(page)
                         _log(
                             "[install] Submitted superuser form via "
