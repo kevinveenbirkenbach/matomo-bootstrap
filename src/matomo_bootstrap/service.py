@@ -2,17 +2,12 @@ from __future__ import annotations
 
 from .config import Config
 from .http import HttpClient
+from .installers.web.flow import WebInstaller
 from .matomo_api import MatomoApi
-from .installers.web import WebInstaller
 
 
 def run(config: Config) -> str:
-    """
-    Orchestrate:
-      1) Ensure Matomo is installed (NO-OP if installed)
-      2) Ensure Matomo is reachable/ready
-      3) Create an app-specific token with the login and password of the administrator
-    """
+    """Returns: a token for the Matomo that is installed, now or before."""
     installer = WebInstaller()
     installer.ensure_installed(config)
 
@@ -23,7 +18,7 @@ def run(config: Config) -> str:
     )
     api = MatomoApi(client=client, debug=config.debug)
 
-    api.assert_ready(timeout=config.request_timeout)
+    api.assert_ready()
 
     token = api.create_app_specific_token(
         admin_user=config.admin_user,

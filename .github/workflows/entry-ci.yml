@@ -1,0 +1,79 @@
+name: 🚦 CI
+
+on:
+  pull_request: {}
+  push:
+    branches:
+      - "**"
+    tags:
+      - "v*.*.*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: 🧪 Tests
+    uses: ./.github/workflows/call-test.yml
+
+  quality:
+    name: 💎 Quality
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: infinito-nexus/quality/.github/workflows/quality.yml@000734a8194beab93ee77a3aa4cf23eda932f67a # v1.10.3
+
+  gate:
+    name: ✅ Gate
+    if: always()
+    needs: [tests, quality]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: 🚧 Require green tests and a green quality check
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = "success success"
+
+  detect-release:
+    name: 🏷️ Detect release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      is_semver_tag: ${{ steps.detect.outputs.is_semver_tag }}
+      version_tag: ${{ steps.detect.outputs.version_tag }}
+    steps:
+      - name: 📥 Checkout (full history for tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: 🏷️ Look for a SemVer tag on this commit
+        id: detect
+        run: .github/scripts/detect-release.sh
+
+  publish-image:
+    name: 🐳 Publish image
+    if: needs.detect-release.outputs.is_semver_tag == 'true'
+    needs: [gate, detect-release]
+    uses: ./.github/workflows/call-publish-image.yml
+    with:
+      version_tag: ${{ needs.detect-release.outputs.version_tag }}
+      sha: ${{ github.sha }}
+    permissions:
+      contents: read
+      packages: write
+
+  tag-stable:
+    name: 📌 Stable tag
+    if: needs.detect-release.outputs.is_semver_tag == 'true'
+    needs: [gate, detect-release, publish-image]
+    uses: ./.github/workflows/call-stable-tag.yml
+    with:
+      version_tag: ${{ needs.detect-release.outputs.version_tag }}
+      sha: ${{ github.sha }}
+    permissions:
+      contents: write

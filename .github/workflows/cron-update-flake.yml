@@ -1,0 +1,37 @@
+name: ❄️ Update flake.lock
+run-name: ${{ github.event_name == 'schedule' && '⏰ ' || '' }}❄️ Update flake.lock
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-flake
+
+jobs:
+  update:
+    name: ❄️ Update flake.lock
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: ❄️ Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: 🔄 Renew the inputs of the flake
+        run: nix flake update
+
+      - name: 📬 Propose the new flake.lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/propose-flake-lock.sh

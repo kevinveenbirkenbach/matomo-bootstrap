@@ -14,12 +14,12 @@ import unittest.mock
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from local_server import serve
+from _local_server import serve
 
 from matomo_bootstrap.deadline import urlopen
 from matomo_bootstrap.errors import MatomoNotReadyError
 from matomo_bootstrap.http import HttpClient
-from matomo_bootstrap.installers import web
+from matomo_bootstrap.installers.web import detection
 
 HEAD = b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n"
 BODY = b"module=login".ljust(200)
@@ -131,7 +131,7 @@ class ConnectionTimeTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1.5)
 
     def test_the_client_sends_its_cookie_back(self) -> None:
-        client = HttpClient(self._serve(_Cookies))
+        client = HttpClient(self._serve(_Cookies), timeout=20)
         client.get("/", {})
         self.assertEqual(client.get("/", {}), (200, "session=kept"))
         self.assertEqual(client.post("/", {}), (200, "session=kept"))
@@ -161,14 +161,14 @@ class AnswerInPiecesTest(unittest.TestCase):
         url = self._serve(HEAD, BODY)
         started = time.monotonic()
         with self.assertRaisesRegex(RuntimeError, "did not become reachable"):
-            web.wait_http(url, timeout=2, request_timeout=30)
+            detection.wait_http(url, timeout=2, request_timeout=30)
         self._assert_quick(started)
 
     def test_waiting_ends_although_the_headers_keep_coming(self) -> None:
         url = self._serve(b"", HEAD + BODY)
         started = time.monotonic()
         with self.assertRaisesRegex(RuntimeError, "did not become reachable"):
-            web.wait_http(url, timeout=2, request_timeout=30)
+            detection.wait_http(url, timeout=2, request_timeout=30)
         self._assert_quick(started)
 
     def test_the_installed_check_bounds_the_whole_answer(self) -> None:
@@ -176,9 +176,11 @@ class AnswerInPiecesTest(unittest.TestCase):
             with self.subTest(status=status):
                 url = self._serve(HEAD.replace(b"200 OK", status), BODY)
                 started = time.monotonic()
-                with unittest.mock.patch.object(web, "INSTALLED_CHECK_PAUSE_S", 0):
+                with unittest.mock.patch.object(
+                    detection, "INSTALLED_CHECK_PAUSE_S", 0
+                ):
                     with self.assertRaises(MatomoNotReadyError):
-                        web.is_installed(url, request_timeout=1)
+                        detection.is_installed(url, request_timeout=1)
                 self._assert_quick(started)
 
     def test_the_client_bounds_the_whole_answer(self) -> None:

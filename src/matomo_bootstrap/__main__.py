@@ -17,7 +17,6 @@ def main() -> int:
         print(token)
         return 0
     except ValueError as exc:
-        # config validation errors
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
     except BootstrapError as exc:

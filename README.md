@@ -12,7 +12,7 @@ Headless bootstrap tooling for **Matomo**. Automates **first-time installation**
   - Automatically skips the installer if Matomo is already installed
 - 🔐 **API token provisioning**
   - Creates an **app-specific token** with the login and password of the administrator
-  - Compatible with **Matomo 5.3.x** Docker images
+  - Works with **Matomo 6 and 5**, see [supported versions](#supported-matomo-versions)
 - 🧪 **E2E-tested**
   - Docker-based end-to-end tests included
 - ❄️ **First-class Nix support**
@@ -24,11 +24,27 @@ Headless bootstrap tooling for **Matomo**. Automates **first-time installation**
 
 ---
 
+## Supported Matomo versions
+
+| Matomo | Supported | Tested release |
+|---|---|---|
+| 6 | yes | the one [`stack/docker-compose.yml`](stack/docker-compose.yml) pins |
+| 5 | yes | the one [`tests/versions/matomo5/docker-compose.yml`](tests/versions/matomo5/docker-compose.yml) pins |
+| 4 and older | no | none |
+
+The end-to-end run installs each of them fresh and then runs a second time on
+the installed system. A newer release arrives as a pull request (see
+[Updates](#updates)); a new major version turns that run red until it is added
+to this table.
+
+---
+
 ## Requirements
 
 - A running Matomo instance (e.g. via Docker)
 - For fresh installs:
   - Chromium (provided by Playwright or by the Playwright base container image)
+- For the shipped `docker-compose.yml`: Docker Compose 2.21 or newer
 
 ---
 
@@ -133,98 +149,20 @@ The cleanest Compose pattern is to put `bootstrap` behind a **profile**.
 
 ---
 
-### Example `docker-compose.yml` (recommended: `profiles`)
+### Example (recommended: `profiles`)
+
+Take the [`docker-compose.yml`](docker-compose.yml) of this repository together
+with the folder `stack` it includes, and add a
+`docker-compose.override.yml` beside it, which puts `bootstrap` behind a profile
+and uses the published image instead of a local build. Matomo answers on port
+8080; `MATOMO_PORT` in the environment or in a `.env` file changes that.
 
 ```yaml
 services:
-  db:
-    image: mariadb:11
-    container_name: matomo-db
-    restart: unless-stopped
-    environment:
-      MARIADB_DATABASE: matomo
-      MARIADB_USER: matomo
-      MARIADB_PASSWORD: matomo_pw
-      MARIADB_ROOT_PASSWORD: root_pw
-    volumes:
-      - mariadb_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mariadb-admin ping -uroot -proot_pw --silent"]
-      interval: 5s
-      timeout: 3s
-      retries: 60
-
-  matomo:
-    image: matomo:5.3.2
-    container_name: matomo
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "${MATOMO_PORT:-8080}:80"
-    environment:
-      MATOMO_DATABASE_HOST: db
-      MATOMO_DATABASE_ADAPTER: mysql
-      MATOMO_DATABASE_USERNAME: matomo
-      MATOMO_DATABASE_PASSWORD: matomo_pw
-      MATOMO_DATABASE_DBNAME: matomo
-    volumes:
-      - matomo_data:/var/www/html
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/ >/dev/null || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 60
-
   bootstrap:
-    # This prevents automatic startup during a normal `docker compose up`
     profiles: ["bootstrap"]
-
-    # Option A: use the published image (recommended)
+    build: !reset null
     image: ghcr.io/kevinveenbirkenbach/matomo-bootstrap:stable
-
-    # Option B: build locally from the repository checkout
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
-    # image: matomo-bootstrap:local
-
-    container_name: matomo-bootstrap
-    depends_on:
-      matomo:
-        condition: service_started
-    environment:
-      # inside the compose network, Matomo is reachable via the service name
-      MATOMO_URL: "http://matomo"
-
-      MATOMO_ADMIN_USER: "administrator"
-      MATOMO_ADMIN_PASSWORD: "AdminSecret123!"
-      MATOMO_ADMIN_EMAIL: "administrator@example.org"
-      MATOMO_TOKEN_DESCRIPTION: "docker-compose-bootstrap"
-
-      # Values used by the recorded installer flow
-      MATOMO_SITE_NAME: "Matomo (docker-compose)"
-      MATOMO_SITE_URL: "http://127.0.0.1:${MATOMO_PORT:-8080}"
-      MATOMO_TIMEZONE: "Germany - Berlin"
-
-      # Optional stability knobs
-      MATOMO_TIMEOUT: "60"
-      MATOMO_PLAYWRIGHT_HEADLESS: "1"
-      MATOMO_PLAYWRIGHT_NAV_TIMEOUT_MS: "60000"
-      MATOMO_PLAYWRIGHT_SLOWMO_MS: "0"
-      MATOMO_INSTALLER_READY_TIMEOUT_S: "240"
-      MATOMO_INSTALLER_STEP_TIMEOUT_S: "60"
-      MATOMO_INSTALLER_STEP_DEADLINE_S: "240"
-      MATOMO_INSTALLER_TABLES_CREATION_TIMEOUT_S: "240"
-      MATOMO_INSTALLER_TABLES_ERASE_TIMEOUT_S: "180"
-      MATOMO_INSTALLER_DEBUG_DIR: "/tmp/matomo-bootstrap"
-
-    restart: "no"
-
-volumes:
-  mariadb_data:
-  matomo_data:
 ```
 
 ---
@@ -259,7 +197,7 @@ If you want strictly idempotent runs in automation, you can provide an existing 
 and make the bootstrap return it instead of creating a new one:
 
 ```bash
-export MATOMO_BOOTSTRAP_TOKEN_AUTH="0123456789abcdef..."
+export MATOMO_BOOTSTRAP_TOKEN_AUTH="<existing token>"
 matomo-bootstrap
 ```
 
@@ -276,7 +214,7 @@ matomo-bootstrap
 
    * uses a recorded Playwright flow to complete the Matomo web installer
    * waits until installer controls are interactive before clicking next steps
-   * writes screenshot/HTML debug artifacts on installer failure
+   * writes screenshot/HTML debug artifacts on installer failure, readable by their owner alone
 3. **Token creation**
 
    * calls `UsersManager.createAppSpecificTokenAuth` with the admin password in the request body, never in the address
@@ -322,6 +260,44 @@ This will:
 
 ---
 
+## Pinned sources
+
+The sources this repository builds and tests with have a version and a digest:
+
+- **Python packages**: `requirements/*.txt`, compiled with hashes from the
+  `*.in` file beside each. Renew one by hand with
+  `pip-compile --upgrade --allow-unsafe --generate-hashes --strip-extras --output-file=runtime.txt runtime.in`
+  inside `requirements/`.
+- **Images**: `tag@sha256` in the `Dockerfile` and the compose files.
+- **GitHub actions**: the commit, with its version behind it.
+- **Nix**: `flake.lock`.
+
+Some have no digest of their own: the runner image and Python of the CI jobs
+have a version only and are raised by hand, Chromium comes with the pinned
+Playwright package, and Nix of the update workflow with the pinned installer
+action.
+
+The Playwright package in `requirements/runtime.txt` and the Playwright image in
+the `Dockerfile` belong together: the image brings the browser build of exactly
+its own version. The lint job fails when they differ.
+
+### Updates
+
+New versions arrive as pull requests, every day and without a waiting time:
+
+| Source | Who proposes it | Pull request |
+|---|---|---|
+| Python packages and the Playwright image | Dependabot (`pip`, `docker`) | one for both, so the pair moves together |
+| Images of the stack, the end-to-end tests and the image build | Dependabot (`docker-compose`) | one |
+| Images of the Matomo 5 run | Dependabot (`docker-compose`) | one, never a new major version |
+| GitHub actions and the Quality workflow | Dependabot (`github-actions`) | one |
+| `flake.lock` | the workflow `cron-update-flake.yml` | one on `update/flake-lock` |
+
+Nothing merges by itself. The job `Gate` in `entry-ci.yml` is green only when
+all tests and the Quality check are; a job that merges updates belongs behind it.
+
+---
+
 ## Author
 
 **Kevin Veen-Birkenbach**
@@ -331,4 +307,4 @@ This will:
 
 ## License
 
-MIT — see [LICENSE](LICENSE)
+MIT, see [LICENSE](LICENSE)

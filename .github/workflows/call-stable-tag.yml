@@ -1,0 +1,36 @@
+name: 📌 Stable tag
+
+on:
+  workflow_call:
+    inputs:
+      version_tag:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  tag-stable:
+    name: 📌 Move the stable tag
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: 📥 Checkout (full history for tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: 📌 Move stable tag to the release commit
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --tags --force
+          git tag -fa stable -m "stable -> $VERSION_TAG ($SHA)" "$SHA"
+          git push --force origin stable
