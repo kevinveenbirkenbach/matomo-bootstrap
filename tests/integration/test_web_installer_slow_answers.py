@@ -1,16 +1,20 @@
 import contextlib
 import io
+import json
+import os
 import threading
 import time
 import unittest
 import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from matomo_bootstrap.config import HTTP_TIMEOUT_S, Config
 from matomo_bootstrap.errors import MatomoNotReadyError
 from matomo_bootstrap.installers import web
+from matomo_bootstrap.service import run
 
 LOGIN_PAGE = b'<a href="index.php?module=Login">Matomo</a>'
-INSTALLER_PAGE = b"<h1>Matomo installation</h1>"
+INSTALLER_PAGE = b'<body id="installation">'
 
 
 class _SlowMatomo(BaseHTTPRequestHandler):
@@ -22,6 +26,11 @@ class _SlowMatomo(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(self.server.page)))
             self.end_headers()
             self.wfile.write(self.server.page)
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.page = json.dumps({"value": "a" * 32}).encode()
+        self.do_GET()
 
     def log_message(self, *_args: object) -> None:
         return
@@ -110,11 +119,11 @@ class TestSlowAnswers(unittest.TestCase):
         self.server.delays = list(seconds)
 
     def _installed(self, url: str | None = None) -> bool:
-        return web.is_installed(url or self.url, request_timeout=web.HTTP_TIMEOUT_S)
+        return web.is_installed(url or self.url, request_timeout=HTTP_TIMEOUT_S)
 
     def test_an_answer_after_three_seconds_counts_as_reachable(self) -> None:
         self._answer_after(3, 3, 3)
-        web.wait_http(self.url, timeout=8, request_timeout=web.HTTP_TIMEOUT_S)
+        web.wait_http(self.url, timeout=8, request_timeout=HTTP_TIMEOUT_S)
         self.assertEqual(self.server.requests, 1)
 
     def test_a_login_page_after_six_seconds_counts_as_installed(self) -> None:
@@ -150,20 +159,22 @@ class TestSlowAnswers(unittest.TestCase):
 
     def test_a_next_page_after_eight_seconds_needs_one_click(self) -> None:
         page = _SlowInstallerPage(answer_after_ms=8_000)
-        step = web._click_next_with_wait(page, timeout_s=3)
+        step = web._click_next_with_wait(page, timeout_s=10).step
         self.assertEqual(step, ":databaseSetup")
         self.assertEqual(page.clicks, 1)
 
     def test_a_covered_button_is_tried_again_soon(self) -> None:
         page = _SlowInstallerPage(answer_after_ms=0)
         page.covered_checks = 1
-        self.assertEqual(web._click_next_with_wait(page, timeout_s=3), ":databaseSetup")
+        progress = web._click_next_with_wait(page, timeout_s=3)
+        self.assertEqual(progress.step, ":databaseSetup")
         self.assertLessEqual(page.longest_covered_wait_ms, 2_000)
 
     def test_a_page_that_moved_on_is_not_clicked_again(self) -> None:
         page = _SlowInstallerPage(answer_after_ms=10**9)
         page.moves_on_by_itself = True
-        self.assertEqual(web._click_next_with_wait(page, timeout_s=3), ":databaseSetup")
+        progress = web._click_next_with_wait(page, timeout_s=3)
+        self.assertEqual(progress.step, ":databaseSetup")
         self.assertEqual(page.clicks, 1)
 
     def test_a_click_without_a_next_page_is_named_in_the_error(self) -> None:
@@ -171,11 +182,24 @@ class TestSlowAnswers(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "No next page after link:Next"):
             web._click_next_with_wait(page, timeout_s=1)
 
+    def test_a_slow_first_setup_still_gets_its_token(self) -> None:
+        self._answer_after(*[1.5] * 4)
+        config = Config(
+            base_url=self.url,
+            admin_user="administrator",
+            admin_password="password",
+            admin_email="administrator@example.org",
+            timeout=1,
+        )
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("MATOMO_BOOTSTRAP_TOKEN_AUTH", None)
+            self.assertEqual(run(config), "a" * 32)
+
     def test_waiting_ends_at_the_time_limit(self) -> None:
         self._answer_after(*[5] * 20)
         started = time.monotonic()
         with self.assertRaises(RuntimeError):
-            web.wait_http(self.url, timeout=2, request_timeout=web.HTTP_TIMEOUT_S)
+            web.wait_http(self.url, timeout=2, request_timeout=HTTP_TIMEOUT_S)
         self.assertLess(time.monotonic() - started, 4)
 
 

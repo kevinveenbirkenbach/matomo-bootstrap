@@ -31,22 +31,7 @@ jobs:
           fetch-depth: 0
 
       - id: detect
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --tags --force
-
-          NEWEST="$(git tag -l | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
-
-          if [ "$GITHUB_REF_NAME" = "$NEWEST" ] && git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "is_semver_tag=true" >> "$GITHUB_OUTPUT"
-            echo "version_tag=$NEWEST" >> "$GITHUB_OUTPUT"
-            echo "Release tag: $NEWEST"
-          else
-            echo "is_semver_tag=false" >> "$GITHUB_OUTPUT"
-            echo "version_tag=" >> "$GITHUB_OUTPUT"
-            echo "No release: $GITHUB_REF_NAME is not the newest version tag on main."
-          fi
+        run: .github/scripts/detect-release.sh
 
   publish-image:
     # Only on main, and only if detect-release found a SemVer tag on this commit

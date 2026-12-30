@@ -36,7 +36,9 @@ class MatomoApi:
         try:
             status, body = self.client.get("/", {})
         except Exception as exc:  # pragma: no cover
-            raise MatomoNotReadyError(f"Matomo not reachable: {exc}") from exc
+            raise MatomoNotReadyError(
+                f"Matomo not reachable ({type(exc).__name__})"
+            ) from None
 
         _dbg(f"[ready] GET / -> HTTP {status}", self.debug)
 

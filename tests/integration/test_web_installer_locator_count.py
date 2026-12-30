@@ -254,7 +254,7 @@ class TestWebInstallerLocatorCountIntegration(unittest.TestCase):
     def test_click_next_wait_treats_login_form_as_progress(self) -> None:
         page = _NoNextButLoginAppearsPage()
 
-        step = _click_next_with_wait(page, timeout_s=1)
+        step = _click_next_with_wait(page, timeout_s=1).step
 
         self.assertEqual(step, "Installation:setupSuperUser")
         self.assertTrue(page.login_visible)
@@ -262,7 +262,7 @@ class TestWebInstallerLocatorCountIntegration(unittest.TestCase):
     def test_click_next_wait_treats_named_login_form_as_progress(self) -> None:
         page = _NoNextButNamedLoginAppearsPage()
 
-        step = _click_next_with_wait(page, timeout_s=1)
+        step = _click_next_with_wait(page, timeout_s=1).step
 
         self.assertEqual(step, "Installation:setupSuperUser")
         self.assertTrue(page.login_visible)
@@ -270,7 +270,7 @@ class TestWebInstallerLocatorCountIntegration(unittest.TestCase):
     def test_click_next_wait_treats_superuser_form_container_as_progress(self) -> None:
         page = _NoNextButSuperuserFormContainerAppearsPage()
 
-        step = _click_next_with_wait(page, timeout_s=1)
+        step = _click_next_with_wait(page, timeout_s=1).step
 
         self.assertEqual(step, "Installation:setupSuperUser")
         self.assertTrue(page.form_visible)
