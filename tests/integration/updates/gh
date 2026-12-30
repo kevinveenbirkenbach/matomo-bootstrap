@@ -10,8 +10,12 @@ case "$1 $2" in
 	echo "run list" >>"$GH_CALLS"
 	echo "$GH_RUNS"
 	;;
-"pr create" | "workflow run")
-	echo "$1 $2" >>"$GH_CALLS"
+"pr create")
+	echo "pr create" >>"$GH_CALLS"
+	;;
+"workflow run")
+	[ "$*" = "workflow run entry-ci.yml --ref update/flake-lock" ]
+	echo "workflow run" >>"$GH_CALLS"
 	;;
 *)
 	echo "unexpected call: gh $*" >&2

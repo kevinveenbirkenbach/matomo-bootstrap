@@ -44,7 +44,7 @@ to this table.
 - A running Matomo instance (e.g. via Docker)
 - For fresh installs:
   - Chromium (provided by Playwright or by the Playwright base container image)
-- For the shipped `docker-compose.yml`: Docker Compose 2.20 or newer
+- For the shipped `docker-compose.yml`: Docker Compose 2.21 or newer
 
 ---
 

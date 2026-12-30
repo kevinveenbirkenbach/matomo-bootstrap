@@ -14,4 +14,5 @@ COPY requirements/runtime.txt requirements/
 RUN pip install --no-cache-dir --require-hashes -r requirements/runtime.txt
 COPY --from=build /dist /dist
 RUN pip install --no-cache-dir --no-deps --no-index /dist/*.whl
+USER pwuser
 ENTRYPOINT ["matomo-bootstrap"]
