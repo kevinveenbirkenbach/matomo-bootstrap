@@ -5,7 +5,7 @@ import urllib.request
 from .errors import MatomoNotReadyError
 
 
-def assert_matomo_ready(base_url: str, timeout: int = 10) -> None:
+def assert_matomo_ready(base_url: str, timeout: int) -> None:
     try:
         with urllib.request.urlopen(base_url, timeout=timeout) as resp:
             html = resp.read().decode("utf-8", errors="replace")

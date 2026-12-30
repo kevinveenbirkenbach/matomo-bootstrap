@@ -11,7 +11,7 @@ from .deadline import urlopen
 
 
 class HttpClient:
-    def __init__(self, base_url: str, timeout: int = 20, debug: bool = False):
+    def __init__(self, base_url: str, timeout: int, debug: bool = False):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.debug = debug
@@ -29,7 +29,6 @@ class HttpClient:
                 body = resp.read().decode("utf-8", errors="replace")
                 return resp.status, body
         except urllib.error.HTTPError as exc:
-            # urllib raises HTTPError for 4xx/5xx but it still contains status + body
             try:
                 body = exc.read().decode("utf-8", errors="replace")
             except Exception:

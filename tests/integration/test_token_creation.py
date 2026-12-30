@@ -68,7 +68,7 @@ class TestTokenCreation(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.api = MatomoApi(
             client=HttpClient(
-                f"http://127.0.0.1:{self.server.server_port}", debug=True
+                f"http://127.0.0.1:{self.server.server_port}", timeout=20, debug=True
             ),
             debug=True,
         )

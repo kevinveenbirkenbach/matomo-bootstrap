@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+case "$1 $2" in
+"api repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:update/flake-lock&state=all&per_page=1")
+	echo "api pulls" >>"$GH_CALLS"
+	cat "$GH_NEWEST"
+	;;
+"run list")
+	echo "run list" >>"$GH_CALLS"
+	echo "$GH_RUNS"
+	;;
+"pr create" | "workflow run")
+	echo "$1 $2" >>"$GH_CALLS"
+	;;
+*)
+	echo "unexpected call: gh $*" >&2
+	exit 1
+	;;
+esac

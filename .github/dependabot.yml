@@ -1,0 +1,59 @@
+version: 2
+
+multi-ecosystem-groups:
+  python-and-image:
+    schedule:
+      interval: daily
+
+updates:
+  - package-ecosystem: pip
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: python-and-image
+    versioning-strategy: increase-if-necessary
+    cooldown:
+      default-days: 0
+
+  - package-ecosystem: docker
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: python-and-image
+    cooldown:
+      default-days: 0
+
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /stack
+      - /tests/e2e
+      - /.github/buildx
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 0
+    groups:
+      docker-compose:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directory: /tests/versions/matomo5
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 0
+    ignore:
+      - dependency-name: matomo
+        update-types: ["version-update:semver-major"]
+    groups:
+      matomo5:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 0
+    groups:
+      github-actions:
+        patterns: ["*"]

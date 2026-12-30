@@ -7,8 +7,8 @@ import unittest.mock
 
 from matomo_bootstrap.config import config_from_env_and_args
 from matomo_bootstrap.http import HttpClient
-from matomo_bootstrap.installers import web
-from matomo_bootstrap.installers.web import wait_http
+from matomo_bootstrap.installers.web import detection
+from matomo_bootstrap.installers.web.detection import wait_http
 from matomo_bootstrap.matomo_api import MatomoApi
 
 
@@ -55,13 +55,13 @@ class BaseUrlWithCredentialsTest(unittest.TestCase):
         url = _config("http://127.0.0.1:1/admin:s3cret@matomo bad").base_url
         calls = {
             "wait": lambda: wait_http(url, timeout=0.5, request_timeout=1),
-            "installed": lambda: web.is_installed(url, request_timeout=1),
-            "ready": MatomoApi(client=HttpClient(url)).assert_ready,
+            "installed": lambda: detection.is_installed(url, request_timeout=1),
+            "ready": MatomoApi(client=HttpClient(url, timeout=20)).assert_ready,
         }
         for name, call in calls.items():
             with (
                 self.subTest(name),
-                unittest.mock.patch.object(web, "INSTALLED_CHECK_PAUSE_S", 0),
+                unittest.mock.patch.object(detection, "INSTALLED_CHECK_PAUSE_S", 0),
             ):
                 printed = io.StringIO()
                 with contextlib.redirect_stderr(printed):

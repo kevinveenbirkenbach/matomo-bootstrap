@@ -1,35 +1,18 @@
 services:
   db:
-    image: mariadb:11
+    extends:
+      file: ../../stack/docker-compose.yml
+      service: db
     container_name: e2e-db
-    environment:
-      MARIADB_DATABASE: matomo
-      MARIADB_USER: matomo
-      MARIADB_PASSWORD: matomo_pw
-      MARIADB_ROOT_PASSWORD: root_pw
-    healthcheck:
-      test: ["CMD-SHELL", "mariadb-admin ping -uroot -proot_pw --silent"]
-      interval: 5s
-      timeout: 3s
-      retries: 60
 
   matomo:
-    image: matomo:5.3.2
+    extends:
+      file: ../../stack/docker-compose.yml
+      service: matomo
     container_name: e2e-matomo
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:8080:80"
-    environment:
-      MATOMO_DATABASE_HOST: db
-      MATOMO_DATABASE_ADAPTER: mysql
-      MATOMO_DATABASE_USERNAME: matomo
-      MATOMO_DATABASE_PASSWORD: matomo_pw
-      MATOMO_DATABASE_DBNAME: matomo
 
   nix:
-    image: nixos/nix:latest
+    image: nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
     container_name: e2e-nix
     depends_on:
       matomo:
@@ -61,16 +44,22 @@ services:
       XDG_DATA_HOME: "/tmp/home/.local/share"
 
       MATOMO_SITE_NAME: "Matomo E2E"
-      MATOMO_SITE_URL: "http://127.0.0.1:8080"
+      MATOMO_SITE_URL: "http://127.0.0.1:${MATOMO_PORT}"
       MATOMO_TIMEZONE: "Germany - Berlin"
 
-    command: >
-      sh -lc "mkdir -p /tmp/home/.cache /tmp/home/.config /tmp/home/.local/share;
-              tail -f /dev/null"
+      MATOMO_INSTALLER_READY_TIMEOUT_S: "240"
+      MATOMO_INSTALLER_STEP_TIMEOUT_S: "60"
+      MATOMO_INSTALLER_STEP_DEADLINE_S: "240"
+      MATOMO_INSTALLER_TABLES_CREATION_TIMEOUT_S: "240"
+      MATOMO_INSTALLER_TABLES_ERASE_TIMEOUT_S: "180"
+
+    command: ["tail", "-f", "/dev/null"]
 
     # Allow access to host-published Matomo port
     network_mode: host
 
 volumes:
+  mariadb_data:
+  matomo_data:
   e2e_nix_store:
   e2e_nix_home:

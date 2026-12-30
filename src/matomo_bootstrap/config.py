@@ -1,10 +1,23 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
 import os
 import re
+from collections import ChainMap
+from dataclasses import dataclass
+from importlib.resources import files
 
+DEFAULTS: dict[str, str] = json.loads(
+    files(__package__).joinpath("defaults.json").read_text(encoding="utf-8")
+)
 HTTP_TIMEOUT_S = 30
+
+REQUIRED = {
+    "base_url": ("--base-url", "MATOMO_URL"),
+    "admin_user": ("--admin-user", "MATOMO_ADMIN_USER"),
+    "admin_password": ("--admin-password", "MATOMO_ADMIN_PASSWORD"),
+    "admin_email": ("--admin-email", "MATOMO_ADMIN_EMAIL"),
+}
 
 
 @dataclass(frozen=True)
@@ -13,16 +26,19 @@ class Config:
     admin_user: str
     admin_password: str
     admin_email: str
-    token_description: str = "matomo-bootstrap"
-    timeout: int = 20
+    token_description: str = DEFAULTS["MATOMO_TOKEN_DESCRIPTION"]
+    timeout: int = int(DEFAULTS["MATOMO_TIMEOUT"])
     debug: bool = False
-    matomo_container_name: str | None = (
-        None  # optional, for future console installer usage
-    )
+    matomo_container_name: str | None = None
 
     @property
     def request_timeout(self) -> int:
         return max(HTTP_TIMEOUT_S, self.timeout)
+
+
+def value(name: str) -> str:
+    """Returns: the variable of the environment, else its entry in defaults.json."""
+    return ChainMap(os.environ, DEFAULTS)[name]
 
 
 def _may_hold_credentials(url: str) -> bool:
@@ -36,63 +52,49 @@ def _may_hold_credentials(url: str) -> bool:
     return not host_and_port
 
 
+def _given(args, name: str, variable: str):
+    return getattr(args, name, None) or os.environ.get(variable) or None
+
+
+def _seconds(text) -> int:
+    try:
+        return int(text)
+    except ValueError:
+        raise ValueError(
+            f"--timeout (or MATOMO_TIMEOUT) must be a whole number, not {text!r}"
+        ) from None
+
+
 def config_from_env_and_args(args) -> Config:
     """
-    Build a Config object from CLI args (preferred) and environment variables (fallback).
+    Args:
+        args: options of the command line; one that is not given or empty comes
+            from the environment, then from defaults.json.
     """
-    base_url = getattr(args, "base_url", None) or os.environ.get("MATOMO_URL")
-    admin_user = getattr(args, "admin_user", None) or os.environ.get(
-        "MATOMO_ADMIN_USER"
-    )
-    admin_password = getattr(args, "admin_password", None) or os.environ.get(
-        "MATOMO_ADMIN_PASSWORD"
-    )
-    admin_email = getattr(args, "admin_email", None) or os.environ.get(
-        "MATOMO_ADMIN_EMAIL"
-    )
-
-    token_description = (
-        getattr(args, "token_description", None)
-        or os.environ.get("MATOMO_TOKEN_DESCRIPTION")
-        or "matomo-bootstrap"
-    )
-
-    timeout = int(
-        getattr(args, "timeout", None) or os.environ.get("MATOMO_TIMEOUT") or "20"
-    )
-    debug = bool(getattr(args, "debug", False))
-
-    matomo_container_name = (
-        getattr(args, "matomo_container_name", None)
-        or os.environ.get("MATOMO_CONTAINER_NAME")
-        or None
-    )
-
-    missing: list[str] = []
-    if not base_url:
-        missing.append("--base-url (or MATOMO_URL)")
-    if not admin_user:
-        missing.append("--admin-user (or MATOMO_ADMIN_USER)")
-    if not admin_password:
-        missing.append("--admin-password (or MATOMO_ADMIN_PASSWORD)")
-    if not admin_email:
-        missing.append("--admin-email (or MATOMO_ADMIN_EMAIL)")
-
+    values = {
+        name: _given(args, name, variable) for name, (_, variable) in REQUIRED.items()
+    }
+    missing = [
+        f"{option} (or {variable})"
+        for name, (option, variable) in REQUIRED.items()
+        if values[name] is None
+    ]
     if missing:
         raise ValueError("missing required values: " + ", ".join(missing))
 
-    if _may_hold_credentials(str(base_url)):
+    if _may_hold_credentials(str(values["base_url"])):
         raise ValueError(
             "--base-url (or MATOMO_URL) must not hold a user name or password"
         )
 
+    description = _given(args, "token_description", "MATOMO_TOKEN_DESCRIPTION")
+    timeout = _given(args, "timeout", "MATOMO_TIMEOUT")
     return Config(
-        base_url=str(base_url),
-        admin_user=str(admin_user),
-        admin_password=str(admin_password),
-        admin_email=str(admin_email),
-        token_description=str(token_description),
-        timeout=timeout,
-        debug=debug,
-        matomo_container_name=matomo_container_name,
+        **{name: str(given) for name, given in values.items()},
+        token_description=str(description or DEFAULTS["MATOMO_TOKEN_DESCRIPTION"]),
+        timeout=_seconds(timeout or DEFAULTS["MATOMO_TIMEOUT"]),
+        debug=bool(getattr(args, "debug", False)),
+        matomo_container_name=_given(
+            args, "matomo_container_name", "MATOMO_CONTAINER_NAME"
+        ),
     )

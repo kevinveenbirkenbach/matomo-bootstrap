@@ -20,7 +20,6 @@ def _try_json(body: str) -> object:
 
 def _dbg(msg: str, enabled: bool) -> None:
     if enabled:
-        # Keep stdout clean (tests expect only token on stdout).
         print(msg, file=sys.stderr)
 
 
@@ -29,13 +28,10 @@ class MatomoApi:
         self.client = client
         self.debug = debug
 
-    def assert_ready(self, timeout: int = 10) -> None:
-        """
-        Minimal readiness check: Matomo UI should be reachable and look like Matomo.
-        """
+    def assert_ready(self) -> None:
         try:
             status, body = self.client.get("/", {})
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:
             raise MatomoNotReadyError(
                 f"Matomo not reachable ({type(exc).__name__})"
             ) from None
