@@ -1,0 +1,3 @@
+- rule: repo.bots.config-drift
+  paths: ["/.github/dependabot.yml"]
+  reason: new versions are taken at once by the owner's decision, so there is no cooldown, and Python and the image move together in one group
