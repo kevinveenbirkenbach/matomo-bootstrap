@@ -115,6 +115,21 @@ class ConnectionTimeTest(unittest.TestCase):
         self.assertIsInstance(caught.exception.reason, TimeoutError)
         connect.assert_not_called()
 
+    def test_the_tls_handshake_gets_only_the_time_left(self) -> None:
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        connect = socket.create_connection
+
+        def slow(*args, **kwargs):
+            time.sleep(0.8)
+            return connect(*args, **kwargs)
+
+        started = time.monotonic()
+        with unittest.mock.patch.object(socket, "create_connection", slow):
+            with self.assertRaises((urllib.error.URLError, TimeoutError)):
+                urlopen(f"https://127.0.0.1:{silent.getsockname()[1]}", timeout=1)
+        self.assertLess(time.monotonic() - started, 1.5)
+
     def test_the_client_sends_its_cookie_back(self) -> None:
         client = HttpClient(self._serve(_Cookies))
         client.get("/", {})

@@ -49,11 +49,24 @@ def urlopen(
         def __init__(self, sock, *args, **kwargs) -> None:
             super().__init__(_DeadlineSocket(sock, deadline), *args, **kwargs)
 
+    def _left() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("the answer took longer than the time given")
+        return remaining
+
+    def _dial(address, _timeout, source_address) -> socket.socket:
+        sock = socket.create_connection(address, _left(), source_address)
+        try:
+            sock.settimeout(_left())
+        except TimeoutError:
+            sock.close()
+            raise
+        return sock
+
     class Bounded:
         def connect(self) -> None:
-            self.timeout = deadline - time.monotonic()
-            if self.timeout <= 0:
-                raise TimeoutError("the answer took longer than the time given")
+            self._create_connection = _dial
             super().connect()
 
     class Connection(Bounded, http.client.HTTPConnection):
