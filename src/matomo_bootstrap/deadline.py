@@ -37,17 +37,29 @@ class _DeadlineSocket:
         return io.BufferedReader(_DeadlineReader(self._sock, self._deadline))
 
 
-def urlopen(url: str, *, timeout: float):
+def urlopen(
+    url: str | urllib.request.Request,
+    *,
+    timeout: float,
+    handlers: tuple[urllib.request.BaseHandler, ...] = (),
+):
     deadline = time.monotonic() + timeout
 
     class Response(http.client.HTTPResponse):
         def __init__(self, sock, *args, **kwargs) -> None:
             super().__init__(_DeadlineSocket(sock, deadline), *args, **kwargs)
 
-    class Connection(http.client.HTTPConnection):
+    class Bounded:
+        def connect(self) -> None:
+            self.timeout = deadline - time.monotonic()
+            if self.timeout <= 0:
+                raise TimeoutError("the answer took longer than the time given")
+            super().connect()
+
+    class Connection(Bounded, http.client.HTTPConnection):
         response_class = Response
 
-    class TlsConnection(http.client.HTTPSConnection):
+    class TlsConnection(Bounded, http.client.HTTPSConnection):
         response_class = Response
 
     class Handler(urllib.request.HTTPHandler):
@@ -58,5 +70,5 @@ def urlopen(url: str, *, timeout: float):
         def https_open(self, req):
             return self.do_open(TlsConnection, req)
 
-    opener = urllib.request.build_opener(Handler, TlsHandler)
+    opener = urllib.request.build_opener(Handler, TlsHandler, *handlers)
     return opener.open(url, timeout=timeout)

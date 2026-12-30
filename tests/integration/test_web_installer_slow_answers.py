@@ -14,7 +14,7 @@ from matomo_bootstrap.installers import web
 from matomo_bootstrap.service import run
 
 LOGIN_PAGE = b'<a href="index.php?module=Login">Matomo</a>'
-INSTALLER_PAGE = b"<h1>Matomo installation</h1>"
+INSTALLER_PAGE = b'<body id="installation">'
 
 
 class _SlowMatomo(BaseHTTPRequestHandler):

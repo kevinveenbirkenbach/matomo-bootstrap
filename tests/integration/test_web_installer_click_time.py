@@ -1,5 +1,7 @@
 import contextlib
+import importlib.util
 import io
+import os
 import unittest
 import unittest.mock
 
@@ -53,6 +55,7 @@ class _HangingPage:
         self.clock = clock
         self.seconds_until_clickable = seconds_until_clickable
         self.answer_after_s = float("inf")
+        self.dom_after_s = 0.0
         self.timeouts: list[float] = []
 
     def get_by_role(self, *_args: object, **_kwargs: object) -> _HangingButton:
@@ -61,8 +64,16 @@ class _HangingPage:
     def locator(self, *_args: object) -> _Nothing:
         return _Nothing()
 
-    def wait_for_load_state(self, *_args: object, **_kwargs: object) -> None:
-        return
+    def wait_for_load_state(self, state: str, *, timeout: float = 60_000) -> None:
+        if state != "domcontentloaded":
+            return
+        if self.dom_after_s <= timeout / 1000:
+            self.clock.now += self.dom_after_s
+            self.dom_after_s = 0.0
+            return
+        self.clock.now += timeout / 1000
+        self.dom_after_s -= timeout / 1000
+        raise TimeoutError("the page has not loaded")
 
     def wait_for_timeout(self, milliseconds: float) -> None:
         self.clock.now += milliseconds / 1000
@@ -88,16 +99,35 @@ class ClickTimeTest(unittest.TestCase):
         page = self._fail_after(step_s=5, clickable_after_s=1.5)
         self.assertAlmostEqual(page.timeouts[1], 3_500, delta=1)
 
+    def test_a_page_that_loads_too_late_fails_the_step(self) -> None:
+        clock = _Clock()
+        page = _HangingPage(clock, 0)
+        page.answer_after_s = 3
+        page.dom_after_s = 4
+        with (
+            unittest.mock.patch.object(web, "time", clock),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(RuntimeError, "did not load"),
+        ):
+            web._click_next_with_wait(page, timeout_s=5)
+        self.assertLessEqual(clock.now - 1_000.0, 5.5)
+
     def test_the_default_step_time_waits_for_a_page_after_forty_seconds(self) -> None:
         clock = _Clock()
         page = _HangingPage(clock, 0)
         page.answer_after_s = 40
+        spec = importlib.util.find_spec(web.__name__)
+        fresh = importlib.util.module_from_spec(spec)
+        with unittest.mock.patch.dict(os.environ):
+            for name in [name for name in os.environ if name.startswith("MATOMO_")]:
+                del os.environ[name]
+            spec.loader.exec_module(fresh)
         with (
-            unittest.mock.patch.object(web, "time", clock),
+            unittest.mock.patch.object(fresh, "time", clock),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            progress = web._click_next_with_wait(
-                page, timeout_s=web.INSTALLER_STEP_TIMEOUT_S
+            progress = fresh._click_next_with_wait(
+                page, timeout_s=fresh.INSTALLER_STEP_TIMEOUT_S
             )
         self.assertEqual(progress.step, ":databaseSetup")
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.client
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -16,6 +17,7 @@ from ..errors import MatomoNotReadyError
 PROXY_ERROR_STATUSES = (502, 503, 504)
 INSTALLED_CHECK_ATTEMPTS = 3
 INSTALLED_CHECK_PAUSE_S = 5
+INSTALLER_BODY = re.compile(r'<body\b[^>]*\sid="installation"')
 
 
 # Optional knobs (mostly for debugging / CI stability)
@@ -253,19 +255,28 @@ def _page_warnings(page, *, prefix: str = "[install]") -> list[str]:
     return out
 
 
-def _wait_dom_settled(page) -> None:
+def _wait_dom_settled(page, *, timeout_s: float = float("inf")) -> bool:
+    deadline = time.time() + timeout_s
+
+    def _within(limit_ms: int) -> int:
+        return max(1, int(min(limit_ms, (deadline - time.time()) * 1000)))
+
+    loaded = True
     try:
-        page.wait_for_load_state("domcontentloaded")
+        page.wait_for_load_state(
+            "domcontentloaded", timeout=_within(PLAYWRIGHT_NAV_TIMEOUT_MS)
+        )
     except Exception:
-        pass
+        loaded = False
 
     try:
         # Best effort: helps when the UI needs a bit more rendering time.
-        page.wait_for_load_state("networkidle", timeout=2_000)
+        page.wait_for_load_state("networkidle", timeout=_within(2_000))
     except Exception:
         pass
 
     page.wait_for_timeout(250)
+    return loaded
 
 
 def _get_step_hint(url: str) -> str:
@@ -658,7 +669,9 @@ def _click_next_with_wait(page, *, timeout_s: float) -> _Progress:
                 problem = f"No next page after {label} ({failure})"
                 page.wait_for_timeout(250)
                 continue
-            _wait_dom_settled(page)
+            if not _wait_dom_settled(page, timeout_s=deadline - time.time()):
+                problem = f"The page after {label} did not load"
+                break
             after_url = page.url
             after_step = _get_step_hint(after_url)
             _log(
@@ -888,7 +901,8 @@ def wait_http(url: str, *, timeout: int, request_timeout: float) -> None:
             time.sleep(1)
 
     raise RuntimeError(
-        f"Matomo did not become reachable after {timeout}s: {_shown(url)} ({last_err})"
+        f"Matomo did not become reachable after {timeout}s: {_shown(url)} "
+        f"({type(last_err).__name__})"
     )
 
 
@@ -914,7 +928,6 @@ def is_installed(url: str, *, request_timeout: float) -> bool:
         try:
             html = _read_page(url, request_timeout=request_timeout).lower()
         except (OSError, http.client.HTTPException) as exc:
-            last_err = exc
             kind = type(exc).__name__
             if isinstance(exc, urllib.error.HTTPError):
                 kind = f"HTTP {exc.code}"
@@ -928,15 +941,22 @@ def is_installed(url: str, *, request_timeout: float) -> bool:
                 f"Matomo does not trust the host of {_shown(url)}; add it to trusted_hosts "
                 "in config/config.ini.php of Matomo"
             )
-        return (
+        if (
             ("module=login" in html)
             or ("matomo › login" in html)
             or ("matomo/login" in html)
+        ):
+            return True
+        if INSTALLER_BODY.search(html):
+            return False
+        raise MatomoNotReadyError(
+            f"{_shown(url)} answered with neither the login page nor the installer "
+            "of Matomo, so no installer is started"
         )
 
     raise MatomoNotReadyError(
         f"Matomo gave no answer to {INSTALLED_CHECK_ATTEMPTS} requests, so it is "
-        f"unknown whether it is installed: {_shown(url)} ({last_err})"
+        f"unknown whether it is installed: {_shown(url)} ({kind})"
     )
 
 

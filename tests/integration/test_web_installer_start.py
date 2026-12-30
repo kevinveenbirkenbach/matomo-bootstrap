@@ -20,6 +20,11 @@ UNTRUSTED_HOST_PAGE = b"""<title>Sign in - Matomo</title>
 <pre>[General]
 trusted_hosts[] = "other.example"</pre>"""
 PROXY_PAGE = b"<html><h1>Bad Gateway</h1></html>"
+INSTALLER_PAGE = (
+    "<title>Matomo 5.3.2 &rsaquo; Instalação</title>"
+    '<body ng-app="app" id="installation">'
+).encode()
+OTHER_PAGE = b"<title>Matomo</title><h1>Maintenance</h1>"
 
 
 class _Answers(BaseHTTPRequestHandler):
@@ -140,11 +145,16 @@ class InstallerStartTest(unittest.TestCase):
         for status in (502, 503, 504):
             with self.subTest(status=status):
                 self.server.requests = 0
-                with self.assertRaisesRegex(
-                    MatomoNotReadyError, f"HTTP Error {status}"
-                ):
+                with self.assertRaisesRegex(MatomoNotReadyError, f"HTTP {status}"):
                     self._ensure_installed((status, PROXY_PAGE))
                 self.assertEqual(self.server.requests, 1 + web.INSTALLED_CHECK_ATTEMPTS)
+        self.playwright.assert_not_called()
+
+    def test_an_unknown_page_starts_no_installer(self) -> None:
+        for status in (200, 500):
+            with self.subTest(status=status):
+                with self.assertRaises(MatomoNotReadyError):
+                    self._ensure_installed((status, OTHER_PAGE))
         self.playwright.assert_not_called()
 
     def test_a_proxy_error_is_asked_again(self) -> None:
@@ -163,7 +173,7 @@ class InstallerStartTest(unittest.TestCase):
         )
         with unittest.mock.patch.object(web, "INSTALLER_STEP_DEADLINE_S", 0.2):
             with self.assertRaisesRegex(RuntimeError, expected):
-                self._ensure_installed((200, b"<h1>Matomo installation</h1>"))
+                self._ensure_installed((200, INSTALLER_PAGE))
 
 
 if __name__ == "__main__":

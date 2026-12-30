@@ -7,6 +7,8 @@ import urllib.parse
 import urllib.request
 from typing import Dict, Tuple
 
+from .deadline import urlopen
+
 
 class HttpClient:
     def __init__(self, base_url: str, timeout: int = 20, debug: bool = False):
@@ -15,9 +17,6 @@ class HttpClient:
         self.debug = debug
 
         self.cookies = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.cookies)
-        )
 
     def _dbg(self, msg: str) -> None:
         if self.debug:
@@ -25,7 +24,8 @@ class HttpClient:
 
     def _open(self, req: urllib.request.Request) -> Tuple[int, str]:
         try:
-            with self.opener.open(req, timeout=self.timeout) as resp:
+            cookies = urllib.request.HTTPCookieProcessor(self.cookies)
+            with urlopen(req, timeout=self.timeout, handlers=(cookies,)) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
                 return resp.status, body
         except urllib.error.HTTPError as exc:

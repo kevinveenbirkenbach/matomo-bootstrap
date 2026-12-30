@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import shutil
+import socket
 import socketserver
 import ssl
 import subprocess
@@ -10,11 +11,14 @@ import threading
 import time
 import unittest
 import unittest.mock
+import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from local_server import serve
 
 from matomo_bootstrap.deadline import urlopen
 from matomo_bootstrap.errors import MatomoNotReadyError
+from matomo_bootstrap.http import HttpClient
 from matomo_bootstrap.installers import web
 
 HEAD = b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n"
@@ -40,6 +44,82 @@ class _Server(socketserver.ThreadingTCPServer):
 
     def handle_error(self, *_args: object) -> None:
         return
+
+
+class _Redirect(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        time.sleep(0.6)
+        self.send_response(302)
+        self.send_header("Location", "/next")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_args: object) -> None:
+        return
+
+
+class _Cookies(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self._answer()
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self._answer()
+
+    def _answer(self) -> None:
+        body = self.headers.get("Cookie", "").encode()
+        self.send_response(200)
+        self.send_header("Set-Cookie", "session=kept")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        return
+
+
+class ConnectionTimeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        environment = unittest.mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _serve(self, handler) -> str:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        serve(self, server)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def test_a_redirected_connection_gets_only_the_time_left(self) -> None:
+        url = self._serve(_Redirect)
+        connect = socket.create_connection
+        connections = []
+
+        def second_hangs(address, timeout, *args, **kwargs):
+            connections.append(address)
+            if len(connections) == 1:
+                return connect(address, timeout, *args, **kwargs)
+            time.sleep(timeout)
+            raise TimeoutError("timed out")
+
+        started = time.monotonic()
+        with unittest.mock.patch.object(socket, "create_connection", second_hangs):
+            with self.assertRaises(urllib.error.URLError):
+                urlopen(url, timeout=1)
+        self.assertEqual(len(connections), 2)
+        self.assertLess(time.monotonic() - started, 1.4)
+
+    def test_no_connection_is_opened_without_time_left(self) -> None:
+        with unittest.mock.patch.object(socket, "create_connection") as connect:
+            with self.assertRaises(urllib.error.URLError) as caught:
+                urlopen("http://127.0.0.1:1", timeout=0)
+        self.assertIsInstance(caught.exception.reason, TimeoutError)
+        connect.assert_not_called()
+
+    def test_the_client_sends_its_cookie_back(self) -> None:
+        client = HttpClient(self._serve(_Cookies))
+        client.get("/", {})
+        self.assertEqual(client.get("/", {}), (200, "session=kept"))
+        self.assertEqual(client.post("/", {}), (200, "session=kept"))
 
 
 class AnswerInPiecesTest(unittest.TestCase):
@@ -84,6 +164,15 @@ class AnswerInPiecesTest(unittest.TestCase):
                 with unittest.mock.patch.object(web, "INSTALLED_CHECK_PAUSE_S", 0):
                     with self.assertRaises(MatomoNotReadyError):
                         web.is_installed(url, request_timeout=1)
+                self._assert_quick(started)
+
+    def test_the_client_bounds_the_whole_answer(self) -> None:
+        for method in ("get", "post"):
+            with self.subTest(method=method):
+                client = HttpClient(self._serve(HEAD, BODY), timeout=1)
+                started = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    getattr(client, method)("/", {})
                 self._assert_quick(started)
 
     def test_an_answer_in_pieces_within_the_time_is_read_whole(self) -> None:
